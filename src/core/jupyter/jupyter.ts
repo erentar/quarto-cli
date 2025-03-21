@@ -83,6 +83,7 @@ import {
   kCellFigLink,
   kCellFigPos,
   kCellFigScap,
+  kCellFigWidth,
   kCellFigSubCap,
   kCellFormat,
   kCellHeight,
@@ -204,6 +205,7 @@ export const kJupyterCellInternalOptionKeys = [
   kCellFigCap,
   kCellFigSubCap,
   kCellFigScap,
+  kCellFigWidth,
   kFigCapLoc,
   kTblCapLoc,
   kCapLoc,
@@ -1632,7 +1634,8 @@ async function mdFromCodeCell(
           | "fig-env"
           | "fig-pos"
           | "fig-scap"
-          | "fig-alt",
+          | "fig-alt"
+          | "fig-width",
       ) => {
         const value = cell.options[name];
         if (value) {
@@ -1651,6 +1654,7 @@ async function mdFromCodeCell(
       figureOptions[kCellFigEnv] = broadcastFigureOption(kCellFigEnv);
       figureOptions[kCellFigPos] = broadcastFigureOption(kCellFigPos);
       figureOptions[kCellFigAlt] = broadcastFigureOption(kCellFigAlt);
+      figureOptions[kCellFigWidth] = broadcastFigureOption(kCellFigWidth);
 
       // if there isn't a cell or document level fig-pos and
       // we are including output then automatically set fig-pos='H'
@@ -2029,6 +2033,7 @@ function mdImageOutput(
     kCellFigAlt,
     kCellFigPos,
     kCellFigScap,
+    // kCellFigWidth,
   ];
 
   let image = `![${alt}](${imageFile})`;
@@ -2040,7 +2045,9 @@ function mdImageOutput(
     if (label) {
       image += `${label} `;
     }
-    if (width) {
+    if (figureOptions[kCellFigWidth]) {
+      image += `width=${figureOptions[kCellFigWidth]} `;
+    } else if (width) {
       image += `width=${width} `;
     }
     if (height) {

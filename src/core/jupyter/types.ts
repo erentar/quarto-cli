@@ -19,6 +19,8 @@ import {
   kCellFigLink,
   kCellFigPos,
   kCellFigScap,
+  kCellFigWidth,
+  kCellFigHeight,
   kCellFigSubCap,
   kCellFormat,
   kCellLabel,
@@ -235,6 +237,8 @@ export interface JupyterOutputFigureOptions {
   [kCellFigEnv]?: string;
   [kCellFigPos]?: string;
   [kCellFigAlt]?: string;
+  [kCellFigWidth]?: number;
+  [kCellFigHeight]?: number;
 }
 
 export interface JupyterToMarkdownOptions {

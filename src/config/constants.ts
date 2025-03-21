@@ -749,6 +749,7 @@ export const kCellLabel = "label";
 export const kCellFigCap = "fig-cap";
 export const kCellFigSubCap = "fig-subcap";
 export const kCellFigScap = "fig-scap";
+export const kCellFigWidth = "fig-width";
 export const kCellFigColumn = "fig-column";
 export const kCellTblColumn = "tbl-column";
 export const kCellFigLink = "fig-link";

@@ -86,6 +86,17 @@ export const kShortcodes = "shortcodes";
 export const kKeepMd = "keep-md";
 export const kKeepTex = "keep-tex";
 export const kKeepTyp = "keep-typ";
+export const kPdfStandard = "pdf-standard";
+export const kPdfStandardApplied = "pdf-standard-applied";
+
+/** Read QUARTO_PDF_STANDARD env var as a fallback for pdf-standard option. */
+export function pdfStandardEnv(): string[] | undefined {
+  const val = Deno.env.get("QUARTO_PDF_STANDARD");
+  if (val) {
+    return val.split(",").map((s) => s.trim()).filter((s) => s.length > 0);
+  }
+  return undefined;
+}
 export const kKeepIpynb = "keep-ipynb";
 export const kKeepSource = "keep-source";
 export const kVariant = "variant";
@@ -110,6 +121,8 @@ export const kSelfContainedMath = "self-contained-math";
 export const kBiblioConfig = "biblio-config";
 export const kBodyClasses = "body-classes";
 export const kBrand = "brand";
+export const kLight = "light";
+export const kDark = "dark";
 
 export const kLatexAutoMk = "latex-auto-mk";
 export const kLatexAutoInstall = "latex-auto-install";
@@ -139,6 +152,8 @@ export const kFontPaths = "font-paths";
 export const kHtmlTableProcessing = "html-table-processing";
 export const kHtmlPreTagProcessing = "html-pre-tag-processing";
 export const kCssPropertyProcessing = "css-property-processing";
+export const kBrandMode = "brand-mode";
+export const kRespectUserColorScheme = "respect-user-color-scheme";
 export const kUseRsvgConvert = "use-rsvg-convert";
 export const kValidateYaml = "validate-yaml";
 
@@ -215,6 +230,7 @@ export const kRenderDefaultsKeys = [
   kLatexTlmgrOpts,
   kLatexOutputDir,
   kLatexTinyTex,
+  kPdfStandard,
   kLinkExternalIcon,
   kLinkExternalNewwindow,
   kLinkExternalFilter,
@@ -536,7 +552,10 @@ export const kNumberDepth = "number-depth";
 export const kTopLevelDivision = "top-level-division";
 export const kPaperSize = "papersize";
 export const kLogFile = "log-file";
+// TODO: Deprecate kHighlightStyle in favor of kSyntaxHighlighting
+// Kept for backward compatibility with older documents using highlight-style
 export const kHighlightStyle = "highlight-style";
+export const kSyntaxHighlighting = "syntax-highlighting";
 export const kDefaultImageExtension = "default-image-extension";
 export const kLogo = "logo";
 export const kLinkColor = "linkcolor";
@@ -682,6 +701,7 @@ export const kPandocDefaultsKeys = [
   kPdfEngine,
   kPdfEngineOpts,
   kPdfEngineOpt,
+  kPdfStandard,
   kWrap,
   kColumns,
   "dpi",
@@ -701,6 +721,7 @@ export const kPandocDefaultsKeys = [
   "ascii",
   kDefaultImageExtension,
   kHighlightStyle,
+  kSyntaxHighlighting,
   kSyntaxDefinitions,
   kSyntaxDefinition,
   kListings,

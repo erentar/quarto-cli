@@ -97,7 +97,7 @@ function tdump (tbl, raw)
     for k, v in pairsByKeys(tbl, typesThenValues) do
       if shouldPrint(k, v, tbl) then
         empty = false
-        formatting = indentStr .. "  " .. k .. ": "
+        local formatting = indentStr .. "  " .. k .. ": "
         v = asLua(v)
         if type(v) == "table" or type(v) == "userdata" and v.is_emulated then
           printInner(formatting)
@@ -592,7 +592,7 @@ local function is_empty_node (node)
     return not next(node.caption)
   elseif node.text then
     -- looks like a code node or text node
-    return node.text ~= ''
+    return node.text == ''
   else
     -- Not sure what this is, but it's probably not empty.
     return false

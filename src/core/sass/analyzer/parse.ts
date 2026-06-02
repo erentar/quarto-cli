@@ -8,6 +8,9 @@ export const makeParserModule = (
 ) => {
   return {
     getSassAst: (contents: string) => {
+      // scss-parser doesn't support the `$.` operator for module access and it breaks their parser oO, so we remove it.
+      contents = contents.replaceAll(".$", "_dot_dollar");
+
       // scss-parser doesn't support the `...` operator and it breaks their parser oO, so we remove it.
       // our analysis doesn't need to know about it.
       contents = contents.replaceAll("...", "_dot_dot_dot");
@@ -36,6 +39,21 @@ export const makeParserModule = (
       contents = contents.replaceAll(
         /(^\s*[A-Za-z0-9-]+):([^ \n])/mg,
         "$1: $2",
+      );
+
+      // scss-parser's tokenizer only handles ASCII identifier characters.
+      // Non-ASCII codepoints are valid in both CSS and SCSS identifiers:
+      // - CSS Syntax L3 §4.2 defines "ident code point" as including any
+      //   codepoint >= U+0080 (https://www.w3.org/TR/css-syntax-3/#ident-code-point)
+      // - CSS2 grammar includes `nonascii` in `nmstart`/`nmchar` productions
+      //   (https://www.w3.org/TR/CSS2/grammar.html#scanner)
+      // - Sass inherits CSS's <ident-token> grammar for identifiers
+      //   (https://github.com/sass/sass/blob/main/spec/syntax.md)
+      // Dart Sass handles them correctly, so we encode here as ASCII
+      // placeholders for analysis only, then decode in add-css-vars.ts.
+      contents = contents.replaceAll(
+        /[^\x00-\x7F]/g,
+        (ch) => `_u${ch.codePointAt(0)!.toString(16)}_`,
       );
 
       // This is relatively painful, because unfortunately the error message of scss-parser

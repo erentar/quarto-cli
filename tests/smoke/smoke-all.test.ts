@@ -11,22 +11,30 @@ import {
   initState,
   setInitializer,
 } from "../../src/core/lib/yaml-validation/state.ts";
+import { os } from "../../src/deno_ral/platform.ts";
+import { asArray } from "../../src/core/array.ts";
 
 import { breakQuartoMd } from "../../src/core/lib/break-quarto-md.ts";
 import { parse } from "../../src/core/yaml.ts";
 import { cleanoutput } from "./render/render.ts";
 import {
+  ensureCssRegexMatches,
+  ensureEpubFileRegexMatches,
   ensureDocxRegexMatches,
   ensureDocxXpath,
   ensureFileRegexMatches,
   ensureHtmlElements,
+  ensureIpynbCellMatches,
   ensurePdfRegexMatches,
+  ensurePdfTextPositions,
+  ensurePdfMetadata,
   ensureJatsXpath,
   ensureOdtXpath,
   ensurePptxRegexMatches,
   ensureTypstFileRegexMatches,
   ensureSnapshotMatches,
   fileExists,
+  fileNotExists,
   noErrors,
   noErrorsOrWarnings,
   ensurePptxXpath,
@@ -34,6 +42,15 @@ import {
   ensurePptxMaxSlides,
   ensureLatexFileRegexMatches,
   printsMessage,
+  shouldError,
+  ensureHtmlElementContents,
+  ensureHtmlElementCount,
+  ensureLlmsMdRegexMatches,
+  ensureLlmsMdExists,
+  ensureLlmsMdDoesNotExist,
+  ensureLlmsTxtRegexMatches,
+  ensureLlmsTxtExists,
+  ensureLlmsTxtDoesNotExist,
 } from "../verify.ts";
 import { readYamlFromMarkdown } from "../../src/core/yaml.ts";
 import { findProjectDir, findProjectOutputDir, outputForInput } from "../utils.ts";
@@ -42,6 +59,7 @@ import { basename, dirname, join, relative } from "../../src/deno_ral/path.ts";
 import { WalkEntry } from "../../src/deno_ral/fs.ts";
 import { quarto } from "../../src/quarto.ts";
 import { safeExistsSync, safeRemoveSync } from "../../src/core/path.ts";
+import { runningInCI } from "../../src/core/ci-info.ts";
 
 async function fullInit() {
   await initYamlIntelligenceResourcesFromFilesystem();
@@ -55,7 +73,16 @@ async function guessFormat(fileName: string): Promise<string[]> {
   for (const cell of cells) {
     if (cell.cell_type === "raw") {
       const src = cell.source.value.replaceAll(/^---$/mg, "");
-      const yaml = parse(src);
+      let yaml;
+      try {
+        yaml = parse(src);
+      } catch (e) {
+        if (!(e instanceof Error)) throw e;
+        if (e.message.includes("unknown tag")) {
+          // assume it's not necessary to guess the format
+          continue;
+        }
+      }
       if (yaml && typeof yaml === "object") {
         // deno-lint-ignore no-explicit-any
         const format = (yaml as Record<string, any>).format;
@@ -77,18 +104,75 @@ async function guessFormat(fileName: string): Promise<string[]> {
   return Array.from(formats);
 }
 
+function skipTest(metadata: Record<string, any>): string | undefined {
+  // deno-lint-ignore no-explicit-any
+  const quartoMeta = metadata["_quarto"] as any;
+  const runConfig = quartoMeta?.tests?.run;
+
+  // No run config means run everywhere
+  if (!runConfig) {
+    return undefined;
+  }
+
+  // Check explicit skip with message
+  if (runConfig.skip) {
+    return typeof runConfig.skip === "string" ? runConfig.skip : "tests.run.skip is true";
+  }
+
+  // Check CI
+  if (runningInCI() && runConfig.ci === false) {
+    return "tests.run.ci is false";
+  }
+
+  // Check OS blacklist (not_os)
+  const notOs = runConfig.not_os;
+  if (notOs !== undefined && asArray(notOs).includes(os)) {
+    return `tests.run.not_os includes ${os}`;
+  }
+
+  // Check OS whitelist (os) - if specified, must match
+  const onlyOs = runConfig.os;
+  if (onlyOs !== undefined && !asArray(onlyOs).includes(os)) {
+    return `tests.run.os does not include ${os}`;
+  }
+
+  return undefined;
+}
+
 //deno-lint-ignore no-explicit-any
 function hasTestSpecs(metadata: any, input: string): boolean {
-  const hasTestSpecs = metadata?.["_quarto"]?.["tests"] != undefined
-  if (!hasTestSpecs && metadata?.["_quarto"]?.["test"] != undefined) {
+  const tests = metadata?.["_quarto"]?.["tests"];
+  if (!tests && metadata?.["_quarto"]?.["test"] != undefined) {
     throw new Error(`Test is ${input} is using 'test' in metadata instead of 'tests'. This is probably a typo.`);
   }
-  return hasTestSpecs
+  // Check if tests has any format specs (keys other than 'run')
+  if (tests && typeof tests === "object") {
+    const formatKeys = Object.keys(tests).filter(key => key !== "run");
+    return formatKeys.length > 0;
+  }
+  return false;
 }
 
 interface QuartoInlineTestSpec {
   format: string;
   verifyFns: Verify[];
+}
+
+// Functions to cleanup leftover testing
+const postRenderCleanupFiles: string[] = [];
+function registerPostRenderCleanupFile(file: string): void {
+  postRenderCleanupFiles.push(file);
+}
+const postRenderCleanup = () => {
+  if (Deno.env.get("QUARTO_TEST_KEEP_OUTPUTS")) {
+    return;
+  }
+  for (const file of postRenderCleanupFiles) {
+    console.log(`Cleaning up ${file} in ${Deno.cwd()}`);
+    if (safeExistsSync(file)) {
+      Deno.removeSync(file);
+    }
+  }
 }
 
 function resolveTestSpecs(
@@ -101,8 +185,13 @@ function resolveTestSpecs(
   const result = [];
   // deno-lint-ignore no-explicit-any
   const verifyMap: Record<string, any> = {
+    ensureCssRegexMatches,
+    ensureEpubFileRegexMatches,
     ensureHtmlElements,
+    ensureHtmlElementContents,
+    ensureHtmlElementCount,
     ensureFileRegexMatches,
+    ensureIpynbCellMatches,
     ensureLatexFileRegexMatches,
     ensureTypstFileRegexMatches,
     ensureDocxRegexMatches,
@@ -110,15 +199,27 @@ function resolveTestSpecs(
     ensureOdtXpath,
     ensureJatsXpath,
     ensurePdfRegexMatches,
+    ensurePdfTextPositions,
+    ensurePdfMetadata,
     ensurePptxRegexMatches,
     ensurePptxXpath,
     ensurePptxLayout,
     ensurePptxMaxSlides,
     ensureSnapshotMatches,
-    printsMessage
+    printsMessage,
+    ensureLlmsMdRegexMatches,
+    ensureLlmsMdExists,
+    ensureLlmsMdDoesNotExist,
+    ensureLlmsTxtRegexMatches,
+    ensureLlmsTxtExists,
+    ensureLlmsTxtDoesNotExist,
   };
 
   for (const [format, testObj] of Object.entries(specs)) {
+    // Skip the 'run' key - it's not a format
+    if (format === "run") {
+      continue;
+    }
     let checkWarnings = true;
     const verifyFns: Verify[] = [];
     if (testObj && typeof testObj === "object") {
@@ -126,9 +227,28 @@ function resolveTestSpecs(
         // deno-lint-ignore no-explicit-any
         const [key, value] of Object.entries(testObj as Record<string, any>)
       ) {
-        if (key === "noErrors") {
+        if (key == "postRenderCleanup") {
+          // This is a special key to register cleanup operations
+          // each entry is a file to cleanup relative to the input file
+          for (let file of value) {
+            // if value has `${input_stem}` in the string, replace by input_stem value (input file name without extension)
+            if (file.includes("${input_stem}")) {
+              const extension = input.endsWith('.qmd') ? '.qmd' : '.ipynb';
+              const inputStem = basename(input, extension);
+              file = file.replace("${input_stem}", inputStem);
+            }
+            // file is registered for cleanup in testQuartoCmd teardown step
+            registerPostRenderCleanupFile(join(dirname(input), file));
+          }
+        } else if (key == "shouldError") {
+          checkWarnings = false;
+          verifyFns.push(shouldError);
+        } else if (key === "noErrors") {
           checkWarnings = false;
           verifyFns.push(noErrors);
+        } else if (key === "noErrorsOrWarnings") {
+          checkWarnings = false;
+          verifyFns.push(noErrorsOrWarnings);
         } else {
           // See if there is a project and grab it's type
           const projectPath = findRootTestsProjectDir(input)
@@ -150,6 +270,22 @@ function resolveTestSpecs(
                 );
               }
             }
+          } else if (key === "fileNotExists") {
+            for (
+              const [path, file] of Object.entries(
+                value as Record<string, string>,
+              )
+            ) {
+              if (path === "outputPath") {
+                verifyFns.push(
+                  fileNotExists(join(dirname(outputFile.outputPath), file)),
+                );
+              } else if (path === "supportPath") {
+                verifyFns.push(
+                  fileNotExists(join(outputFile.supportPath, file)),
+                );
+              }
+            }
           } else if (["ensurePptxLayout", "ensurePptxXpath"].includes(key)) {
             if (Array.isArray(value) && Array.isArray(value[0])) {
               // several slides to check
@@ -160,11 +296,19 @@ function resolveTestSpecs(
               verifyFns.push(verifyMap[key](outputFile.outputPath, ...value));
             }
           } else if (key === "printsMessage") {
-            verifyFns.push(verifyMap[key](value));
+            // Support both single object and array of printsMessage checks
+            const messages = Array.isArray(value) ? value : [value];
+            for (const msg of messages) {
+              verifyFns.push(verifyMap[key](msg));
+            }
+          } else if (key === "ensureEpubFileRegexMatches") {
+            // this ensure function is special because it takes an array of path + regex specifiers,
+            // so we should never use the spread operator
+            verifyFns.push(verifyMap[key](outputFile.outputPath, value));
           } else if (verifyMap[key]) {
             // FIXME: We should find another way that having this requirement of keep-* in the metadata
             if (key === "ensureTypstFileRegexMatches") {
-              if (!metadata.format?.typst?.['keep-typ'] && !metadata['keep-typ']) {
+              if (!metadata.format?.typst?.['keep-typ'] && !metadata['keep-typ'] && metadata.format?.typst?.['output-ext'] !== 'typ' && metadata['output-ext'] !== 'typ') {
                 throw new Error(`Using ensureTypstFileRegexMatches requires setting 'keep-typ: true' in file ${input}`);
               }
             } else if (key === "ensureLatexFileRegexMatches") {
@@ -172,10 +316,31 @@ function resolveTestSpecs(
                 throw new Error(`Using ensureLatexFileRegexMatches requires setting 'keep-tex: true' in file ${input}`);
               }
             }
-            if (typeof value === "object") {
-              verifyFns.push(verifyMap[key](outputFile.outputPath, ...value));
+
+            // keep-typ/keep-tex files are alongside source, so pass input path
+            // But output-ext: typ puts files in output directory, so don't pass input path
+            const usesKeepTyp = key === "ensureTypstFileRegexMatches" &&
+              (metadata.format?.typst?.['keep-typ'] || metadata['keep-typ']) &&
+              !(metadata.format?.typst?.['output-ext'] === 'typ' || metadata['output-ext'] === 'typ');
+            const usesKeepTex = key === "ensureLatexFileRegexMatches" &&
+              (metadata.format?.pdf?.['keep-tex'] || metadata['keep-tex']);
+            const needsInputPath = usesKeepTyp || usesKeepTex;
+
+            // For book projects, use intermediateTypstPath (index.typ at project root)
+            // instead of the output path (which would be _book/BookTitle.typ)
+            let targetPath = outputFile.outputPath;
+            if (key === "ensureTypstFileRegexMatches" && outputFile.intermediateTypstPath) {
+              targetPath = outputFile.intermediateTypstPath;
+            }
+
+            if (typeof value === "object" && Array.isArray(value)) {
+              // value is [matches, noMatches?] - ensure inputFile goes in the right position
+              const matches = value[0];
+              const noMatches = value[1];
+              const inputFile = needsInputPath ? input : undefined;
+              verifyFns.push(verifyMap[key](targetPath, matches, noMatches, inputFile));
             } else {
-              verifyFns.push(verifyMap[key](outputFile.outputPath, value));
+              verifyFns.push(verifyMap[key](targetPath, value, undefined, needsInputPath ? input : undefined));
             }
           } else {
             throw new Error(`Unknown verify function used: ${key} in file ${input} for format ${format}`) ;
@@ -232,6 +397,12 @@ for (const { path: fileName } of files) {
   const metadata = input.endsWith("md") // qmd or md
     ? readYamlFromMarkdown(Deno.readTextFileSync(input))
     : readYamlFromMarkdown(await jupyterNotebookToMarkdown(input, false));
+
+  const skipReason = skipTest(metadata);
+  if (skipReason !== undefined) {
+    console.log(`Skipping tests for ${input}: ${skipReason}`);
+    continue;
+  }
 
   const testSpecs: QuartoInlineTestSpec[] = [];
 
@@ -294,6 +465,7 @@ for (const { path: fileName } of files) {
                 },
                 teardown: () => {
                   cleanoutput(input, format, undefined, undefined, metadata);
+                  postRenderCleanup()
                   testSpecResolve(); // Resolve the promise for the testSpec
                   return Promise.resolve();
                 },
@@ -321,6 +493,9 @@ for (const { path: fileName } of files) {
 // Wait for all the promises to resolve
 // Meaning all the files have been tested and we can clean
 Promise.all(testFilesPromises).then(() => {
+  if (Deno.env.get("QUARTO_TEST_KEEP_OUTPUTS")) {
+    return;
+  }
   // Clean up any projects that were tested
   for (const project of testedProjects) {
     // Clean project output directory

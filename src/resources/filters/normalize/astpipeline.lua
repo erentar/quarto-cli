@@ -64,29 +64,20 @@ function quarto_ast_pipeline()
         local jin = assert(io.open(juice_in, 'w'))
         jin:write(htmltext)
         jin:flush()
-        local quarto_path = pandoc.path.join({os.getenv('QUARTO_BIN_PATH'), 'quarto'})
-        local jout, jerr = io.popen(quarto_path .. ' run ' ..
-            pandoc.path.join({os.getenv('QUARTO_SHARE_PATH'), 'scripts', 'juice.ts'}) .. ' ' ..
-            juice_in, 'r')
-        if not jout then
-          quarto.log.error('Running juice failed with message: ' .. (jerr or "Unknown error"))
+        local quarto_path = quarto.config.cli_path()
+        local juice_script = pandoc.path.join({os.getenv('QUARTO_SHARE_PATH'), 'scripts', 'juice.ts'})
+        local ok, content = pcall(pandoc.pipe, quarto_path, {'run', juice_script, juice_in}, '')
+        if not ok then
+          quarto.log.error('Running juice failed: ' .. tostring(content))
           return htmltext
         end
-        local content = jout:read('a')
-        local success, _, exitCode = jout:close()
-        -- Check the exit status
-        if not success then
-          quarto.log.error("Running juice failed with exit code: " .. (exitCode or "unknown exit code"))
-          return htmltext
-        else
-          local index = 1
-          content = content:gsub(data_uri_uuid:gsub('-', '%%-'), function(_)
-            local data_uri = data_uris[index]
-            index = index + 1
-            return data_uri
-          end)
-          return content
-        end
+        local index = 1
+        content = content:gsub(data_uri_uuid:gsub('-', '%%-'), function(_)
+          local data_uri = data_uris[index]
+          index = index + 1
+          return data_uri
+        end)
+        return content
       end)
     end   
     local function should_handle_raw_html_as_table(el)
@@ -112,6 +103,9 @@ function quarto_ast_pipeline()
     end
     local function handle_raw_html_as_table(el)
       local eltext
+      -- trim leading and trailing spaces
+      el.text = el.text:gsub("^%s*(.-)%s*$", "%1")
+
       if(_quarto.format.isTypstOutput()) then
         eltext = juice(el.text)
       else
@@ -320,6 +314,11 @@ function quarto_ast_pipeline()
   end
 
   return {
+    { name = "astpipeline-process-list-tables",
+      filter = _quarto.modules.listtable.list_table_filter(),
+      traverser = 'jog',
+    },
+    
     { name = "astpipeline-process-tables",
       filter = astpipeline_process_tables(),
       traverser = 'jog',
